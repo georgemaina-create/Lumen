@@ -1,0 +1,30 @@
+# Backup CI on Codemagic (free tier: 500 macOS minutes a month). Same steps as .github/workflows/build.yml.
+workflows:
+  lumen-build:
+    name: Lumen build and iPhone install file
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: latest
+    triggering:
+      events: [push, pull_request]
+    scripts:
+      - name: Generate Xcode project
+        script: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Build and run unit tests
+        script: |
+          SIM=$(xcrun simctl list devices available | grep -oE 'iPhone [0-9]+( Pro)?' | head -1)
+          xcodebuild test -project Lumen.xcodeproj -scheme Lumen \
+            -destination "platform=iOS Simulator,name=$SIM" CODE_SIGNING_ALLOWED=NO
+      - name: Build unsigned iPhone app (.ipa for sideloading)
+        script: |
+          xcodebuild build -project Lumen.xcodeproj -scheme Lumen -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath device-build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+          mkdir -p Payload
+          cp -R device-build/Build/Products/Release-iphoneos/Lumen.app Payload/
+          zip -qry Lumen-unsigned.ipa Payload
+    artifacts:
+      - Lumen-unsigned.ipa
