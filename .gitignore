@@ -8,3 +8,7 @@ Lumen.xcodeproj/
 Lumen/Lumen.entitlements
 LumenWidgets/LumenWidgets.entitlements
 LumenWidgets/Info.plist
+device.log
+device-build/
+Payload/
+*.ipa

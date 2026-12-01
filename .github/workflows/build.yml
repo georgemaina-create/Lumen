@@ -5,6 +5,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: macos-15
@@ -32,6 +36,26 @@ jobs:
               echo "::group::Errors"; grep -E "error:" build.log | sort -u | head -60; echo "::endgroup::"
               tail -60 build.log; exit 1; }
           grep -E "Test Case .*(passed|failed)|\*\* TEST" build.log | tail -60
+      - name: Build unsigned iPhone app (.ipa for sideloading)
+        run: |
+          xcodebuild build \
+            -project Lumen.xcodeproj \
+            -scheme Lumen \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath device-build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" > device.log 2>&1 || {
+              grep -E "error:" device.log | sort -u | head -60; tail -40 device.log; exit 1; }
+          mkdir -p Payload
+          cp -R device-build/Build/Products/Release-iphoneos/Lumen.app Payload/
+          zip -qry Lumen-unsigned.ipa Payload
+          ls -lh Lumen-unsigned.ipa
+      - name: Upload iPhone app
+        uses: actions/upload-artifact@v4
+        with:
+          name: Lumen-unsigned-ipa
+          path: Lumen-unsigned.ipa
       - name: Upload Xcode project
         if: always()
         uses: actions/upload-artifact@v4
