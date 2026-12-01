@@ -236,3 +236,61 @@ struct StageDetailView: View {
         }
     }
 }
+
+/// Paste a backup copied from the Lumen web version.
+struct ImportBackupSheet: View {
+    @Environment(FastingStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = ""
+    @State private var error: String?
+    @State private var done: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Paste your backup here", text: $text, axis: .vertical)
+                        .lineLimit(6...12)
+                        .font(.footnote.monospaced())
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                    if UIPasteboard.general.hasStrings {
+                        Button("Paste", systemImage: "doc.on.clipboard") {
+                            text = UIPasteboard.general.string ?? ""
+                        }
+                    }
+                } footer: {
+                    Text("In Lumen web, open Progress and tap Copy backup. Your fasts and custom plans are added. Nothing here is deleted.")
+                }
+                if let error {
+                    Section { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
+                }
+                if let done {
+                    Section { Label(done, systemImage: "checkmark.circle.fill").foregroundStyle(Theme.eating) }
+                }
+            }
+            .navigationTitle("Import from web")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(done == nil ? "Cancel" : "Done") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Import") { runImport() }
+                        .bold()
+                        .disabled(text.isEmpty || done != nil)
+                }
+            }
+        }
+    }
+
+    private func runImport() {
+        do {
+            let r = try store.importWebBackup(text)
+            error = nil
+            var parts = ["\(r.fasts) fast\(r.fasts == 1 ? "" : "s")"]
+            if r.plans > 0 { parts.append("\(r.plans) custom plan\(r.plans == 1 ? "" : "s")") }
+            done = "Imported " + parts.joined(separator: " and ") + (r.startedFast ? ", and your running fast." : ".")
+        } catch let e {
+            error = e.localizedDescription
+        }
+    }
+}

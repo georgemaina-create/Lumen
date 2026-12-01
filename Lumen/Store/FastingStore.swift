@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import WidgetKit
 
 /// Everything the app saves, written to one JSON file on device.
 private struct Snapshot: Codable {
@@ -11,11 +12,33 @@ private struct Snapshot: Codable {
     var notifyStages = true
     var notifyGoal = true
     var notifyEatingWindow = true
+    var liveActivity = true
     var hasOnboarded = false
+
+    init() {}
+
+    /// Every key is optional, so files saved by older versions still load after new settings are added.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = Snapshot()
+        activeFast = try c.decodeIfPresent(ActiveFast.self, forKey: .activeFast)
+        history = try c.decodeIfPresent([FastRecord].self, forKey: .history) ?? d.history
+        selectedPlanID = try c.decodeIfPresent(String.self, forKey: .selectedPlanID) ?? d.selectedPlanID
+        customPlans = try c.decodeIfPresent([FastingPlan].self, forKey: .customPlans) ?? d.customPlans
+        weeklyFastDays = try c.decodeIfPresent(Set<Int>.self, forKey: .weeklyFastDays) ?? d.weeklyFastDays
+        notifyStages = try c.decodeIfPresent(Bool.self, forKey: .notifyStages) ?? d.notifyStages
+        notifyGoal = try c.decodeIfPresent(Bool.self, forKey: .notifyGoal) ?? d.notifyGoal
+        notifyEatingWindow = try c.decodeIfPresent(Bool.self, forKey: .notifyEatingWindow) ?? d.notifyEatingWindow
+        liveActivity = try c.decodeIfPresent(Bool.self, forKey: .liveActivity) ?? d.liveActivity
+        hasOnboarded = try c.decodeIfPresent(Bool.self, forKey: .hasOnboarded) ?? d.hasOnboarded
+    }
 }
 
 @Observable
 final class FastingStore {
+    /// The one store the app, Siri and Shortcuts all share.
+    static let shared = FastingStore()
+
     var activeFast: ActiveFast? { didSet { save() } }
     var history: [FastRecord] { didSet { save() } }
     var selectedPlanID: String { didSet { save() } }
@@ -24,10 +47,12 @@ final class FastingStore {
     var notifyStages: Bool { didSet { save() } }
     var notifyGoal: Bool { didSet { save() } }
     var notifyEatingWindow: Bool { didSet { save() } }
+    var liveActivity: Bool { didSet { save() } }
     var hasOnboarded: Bool { didSet { save() } }
 
     @ObservationIgnored private let url: URL
     @ObservationIgnored private var loading = true
+    @ObservationIgnored private var lastWidgetState: WidgetState?
 
     init(fileName: String = "lumen.json") {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -43,19 +68,43 @@ final class FastingStore {
         notifyStages = snap.notifyStages
         notifyGoal = snap.notifyGoal
         notifyEatingWindow = snap.notifyEatingWindow
+        liveActivity = snap.liveActivity
         hasOnboarded = snap.hasOnboarded
         loading = false
+        refreshExternal()
     }
 
     private func save() {
         guard !loading else { return }
-        let snap = Snapshot(activeFast: activeFast, history: history, selectedPlanID: selectedPlanID,
-                            customPlans: customPlans, weeklyFastDays: weeklyFastDays,
-                            notifyStages: notifyStages, notifyGoal: notifyGoal,
-                            notifyEatingWindow: notifyEatingWindow, hasOnboarded: hasOnboarded)
+        var snap = Snapshot()
+        snap.activeFast = activeFast
+        snap.history = history
+        snap.selectedPlanID = selectedPlanID
+        snap.customPlans = customPlans
+        snap.weeklyFastDays = weeklyFastDays
+        snap.notifyStages = notifyStages
+        snap.notifyGoal = notifyGoal
+        snap.notifyEatingWindow = notifyEatingWindow
+        snap.liveActivity = liveActivity
+        snap.hasOnboarded = hasOnboarded
         if let data = try? JSONEncoder().encode(snap) {
             try? data.write(to: url, options: .atomic)
         }
+        refreshExternal()
+    }
+
+    /// Bring the widgets and the Lock Screen live timer up to date.
+    /// Also called when the app comes to the foreground, so the live timer shows the current stage.
+    func refreshExternal() {
+        let plan = selectedPlan
+        let state = WidgetState(activeFast: activeFast, planName: plan.name, planRatio: plan.ratioLabel,
+                                planHours: plan.fastingHours, eatingWindowEnd: eatingWindowEnd)
+        if state != lastWidgetState {
+            lastWidgetState = state
+            state.save()
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+        LiveActivityManager.sync(with: activeFast, enabled: liveActivity)
     }
 
     // MARK: Plans
@@ -117,8 +166,9 @@ final class FastingStore {
         history.insert(record, at: 0)
         activeFast = nil
         NotificationManager.shared.cancelFastNotifications()
-        if notifyEatingWindow, selectedPlan.kind == .daily, selectedPlan.eatingHours > 0 {
-            NotificationManager.shared.scheduleEatingWindowEnd(at: record.end.addingTimeInterval(selectedPlan.eatingHours * 3600))
+        let plan = allPlans.first { $0.id == fast.planID } ?? selectedPlan
+        if notifyEatingWindow, plan.kind == .daily, plan.eatingHours > 0 {
+            NotificationManager.shared.scheduleEatingWindowEnd(at: record.end.addingTimeInterval(plan.eatingHours * 3600))
         }
         return record
     }
@@ -153,9 +203,13 @@ final class FastingStore {
 
     // MARK: Eating window
 
+    /// The fast that ended most recently.
+    var lastFast: FastRecord? { history.max { $0.end < $1.end } }
+
     /// When the eating window after the most recent fast closes (daily plans only).
     var eatingWindowEnd: Date? {
-        guard activeFast == nil, selectedPlan.kind == .daily, let last = history.first else { return nil }
+        guard activeFast == nil, selectedPlan.kind == .daily, selectedPlan.eatingHours > 0,
+              let last = lastFast else { return nil }
         let end = last.end.addingTimeInterval(selectedPlan.eatingHours * 3600)
         return end > .now ? end : nil
     }

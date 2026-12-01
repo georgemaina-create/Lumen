@@ -152,7 +152,7 @@ struct TimerView: View {
     private func idleContent(now: Date) -> some View {
         let plan = store.selectedPlan
 
-        if let windowEnd = store.eatingWindowEnd, let last = store.history.first {
+        if let windowEnd = store.eatingWindowEnd, let last = store.lastFast {
             let total = windowEnd.timeIntervalSince(last.end)
             let progress = now.timeIntervalSince(last.end) / max(total, 1)
             ProgressRing(progress: progress, targetHours: total / 3600,
@@ -223,7 +223,7 @@ struct TimerView: View {
             }
         }
 
-        if let last = store.history.first {
+        if let last = store.lastFast {
             Card {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {

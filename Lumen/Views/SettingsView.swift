@@ -3,6 +3,7 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(FastingStore.self) private var store
     @State private var confirmReset = false
+    @State private var showImport = false
 
     private let weekdays = Calendar.current.shortWeekdaySymbols // index 0 = Sunday (weekday 1)
 
@@ -50,6 +51,20 @@ struct SettingsView: View {
                 .onChange(of: store.notifyStages) { reschedule() }
                 .onChange(of: store.notifyGoal) { reschedule() }
 
+                Section {
+                    Toggle("Live timer on Lock Screen", isOn: $store.liveActivity)
+                } header: {
+                    Text("Lock Screen and widgets")
+                } footer: {
+                    Text("Shows your fast on the Lock Screen and in the Dynamic Island while it runs. To add a widget, touch and hold your Home Screen or Lock Screen, tap Edit, then add Lumen.")
+                }
+
+                Section {
+                    Button("Import from Lumen web", systemImage: "square.and.arrow.down") { showImport = true }
+                } footer: {
+                    Text("Used the web version? On its Progress tab tap Copy backup, then paste it here.")
+                }
+
                 Section("About fasting safely") {
                     Text("Fasting is not suitable for everyone. Don't fast without medical advice if you are pregnant or breastfeeding, under 18, underweight, have diabetes or take blood-sugar or blood-pressure medication, or have a history of eating disorders.")
                         .font(.footnote)
@@ -64,6 +79,7 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("Settings")
+            .sheet(isPresented: $showImport) { ImportBackupSheet() }
             .confirmationDialog("Delete all fasts and custom plans?", isPresented: $confirmReset, titleVisibility: .visible) {
                 Button("Delete everything", role: .destructive) { store.resetAll() }
             }
